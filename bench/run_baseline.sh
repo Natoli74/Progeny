@@ -18,7 +18,7 @@ if [ -z "${WORKERS:-}" ]; then
 fi
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUT="$ROOT/results/$(date -u +%Y%m%dT%H%MZ)-$(hostname)-${NCPU}cpu-baseline"
+OUT="$ROOT/results/$(date -u +%Y%m%dT%H%MZ)-$(hostname -s)-${NCPU}cpu-baseline"
 mkdir -p "$OUT"
 
 echo "== build =="

@@ -21,6 +21,6 @@ build/
 id_*
 credentials*.json
 gcloud-*.json
-
-
-.env*
+# compiled benchmark binaries
+bench/progeny-bench
+bench/progeny-zipf
