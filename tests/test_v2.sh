@@ -35,7 +35,10 @@ echo "-- T2 exact count and type: one shell makes 100 children"
 echo reset > $P/ctl; loop a 100; t=$(cat /tmp/pg.a)
 check "$(col top "$t" 6)" 100 "T2 COUNT"
 check "$(col top "$t" 7)" 0   "T2 ERR"
-check "$(col top "$t" 3)" 100 "T2 FORK column"
+f=$(col top "$t" 3); v=$(col top "$t" 4)
+# dash (Ubuntu's /bin/sh) launches commands with vfork, busybox ash with fork,
+# so the split depends on the shell; together they must be exactly 100
+check "$((f + v))" 100 "T2 FORK + VFORK (this shell: $f fork, $v vfork)"
 
 echo "-- T3 clone-type split"
 echo reset > $P/ctl
