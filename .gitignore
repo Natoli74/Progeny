@@ -24,3 +24,5 @@ gcloud-*.json
 # compiled benchmark binaries
 bench/progeny-bench
 bench/progeny-zipf
+run_all.log
+results-v2-tests.txt

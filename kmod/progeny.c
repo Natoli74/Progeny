@@ -31,6 +31,9 @@
  *   top      processes ranked by creations
  *   threads  threads ranked by creations they made
  *   latency  kernel_clone() latency percentiles per creation type
+ *   snapshot mmap()-able, read-only page with all of the above, republished
+ *            every snap_ms ms under a sequence counter (layout in
+ *            include/progeny_abi.h); readers pay no system call per sample
  *   ctl      write "reset" (root only)
  */
 #include <linux/module.h>
@@ -46,16 +49,25 @@
 #include <linux/uaccess.h>
 #include <linux/ktime.h>
 #include <linux/log2.h>
+#include <linux/vmalloc.h>
+#include <linux/workqueue.h>
+#include <linux/mm.h>
 
-#define NSLOTS		64
-#define NB		512	/* histogram buckets: 8 sub-buckets per power of two */
+#include "../include/progeny_abi.h"
 
-enum pg_type { PG_FORK, PG_VFORK, PG_THREAD, PG_KTHREAD, PG_NTYPES };
+#define NSLOTS		PG_NSLOTS
+#define NB		PG_NB
+
+enum pg_type { PG_FORK, PG_VFORK, PG_THREAD, PG_KTHREAD };
 static const char *const pg_type_name[PG_NTYPES] = { "fork", "vfork", "thread", "kthread" };
 
 static int mode = 1;
 module_param(mode, int, 0444);
 MODULE_PARM_DESC(mode, "0 = one global table under one lock, 1 = per-CPU tables merged on read");
+
+static int snap_ms = 100;
+module_param(snap_ms, int, 0444);
+MODULE_PARM_DESC(snap_ms, "how often the mmap snapshot is republished, in ms (0 = never)");
 
 static int maxactive = 256;
 module_param(maxactive, int, 0444);
@@ -489,6 +501,97 @@ static ssize_t ctl_write(struct file *f, const char __user *ubuf, size_t len, lo
 	return len;
 }
 
+/* ---- mmap snapshot ------------------------------------------------------ */
+
+static struct pg_snapshot *snap;	/* vmalloc_user: what readers map */
+static struct pg_snapshot *stage;	/* built here first, then copied in */
+static size_t snap_size;
+static struct delayed_work snap_dw;
+
+static void fill_entries(struct pg_snap_entry *dst, const struct merged *m, u32 *n)
+{
+	u32 i;
+
+	*n = min_t(u32, m->n, NSLOTS);
+	for (i = 0; i < *n; i++) {
+		const struct ss_entry *e = &m->e[i];
+
+		dst[i].id = e->id;
+		dst[i].tgid = e->tgid;
+		dst[i].count = e->count;
+		dst[i].err = e->err;
+		dst[i].fail = e->fail;
+		memcpy(dst[i].by_type, e->by_type, sizeof(dst[i].by_type));
+		memcpy(dst[i].comm, e->comm, PG_COMM_LEN);
+	}
+}
+
+static void snap_publish(void)
+{
+	u64 t0 = ktime_get_ns(), cns, ccalls, evicted;
+	int nsrc = mode ? num_possible_cpus() : 1, cpu, t, b;
+	struct merged m = { 0 };
+
+	memset(stage, 0, sizeof(*stage));
+	stage->magic = PG_MAGIC;
+	stage->version = PG_ABI_VERSION;
+	stage->ncpu = num_possible_cpus();
+	stage->mode = mode;
+
+	m.cap = nsrc * NSLOTS;
+	m.e = kvmalloc_array(m.cap, sizeof(*m.e), GFP_KERNEL);
+	if (!m.e)
+		return;
+	if (!merge_tables(&m, false))
+		fill_entries(stage->procs, &m, &stage->nprocs);
+	m.n = 0;
+	if (!merge_tables(&m, true))
+		fill_entries(stage->threads, &m, &stage->nthreads);
+	kvfree(m.e);
+
+	sum_counters(stage->ok, stage->fail, &evicted, &cns, &ccalls);
+	stage->evicted = evicted;
+	stage->handler_ns = cns;
+	stage->handler_calls = ccalls;
+	stage->missed = pg_probe.nmissed;
+	for_each_possible_cpu(cpu)
+		for (t = 0; t < PG_NTYPES; t++)
+			for (b = 0; b < NB; b++)
+				stage->hist[t][b] += READ_ONCE(per_cpu_ptr(pcpu, cpu)->hist[t][b]);
+	stage->gen_ns = ktime_get_ns();
+	stage->snap_cost_ns = stage->gen_ns - t0;
+
+	/* Seqlock-style publish: odd seq means "being written". Only this work
+	 * item writes, so no writer lock is needed. */
+	WRITE_ONCE(snap->seq, snap->seq + 1);
+	smp_wmb();
+	memcpy((char *)snap + sizeof(snap->seq), (char *)stage + sizeof(stage->seq),
+	       sizeof(*snap) - sizeof(snap->seq));
+	smp_wmb();
+	WRITE_ONCE(snap->seq, snap->seq + 1);
+}
+
+static void snap_work(struct work_struct *w)
+{
+	snap_publish();
+	if (snap_ms > 0)
+		schedule_delayed_work(&snap_dw, msecs_to_jiffies(snap_ms));
+}
+
+static int snap_mmap(struct file *f, struct vm_area_struct *vma)
+{
+	if (vma->vm_pgoff || vma->vm_end - vma->vm_start > snap_size)
+		return -EINVAL;
+	if (vma->vm_flags & VM_WRITE)
+		return -EPERM;
+	vm_flags_clear(vma, VM_MAYWRITE);
+	/* remap_vmalloc_range takes page references, so a mapping that outlives
+	 * the module keeps its pages alive until it is unmapped. */
+	return remap_vmalloc_range(vma, snap, 0);
+}
+
+static const struct proc_ops snap_ops = { .proc_mmap = snap_mmap };
+
 static int procs_open(struct inode *i, struct file *f) { return single_open(f, procs_show, NULL); }
 static int threads_open(struct inode *i, struct file *f) { return single_open(f, threads_show, NULL); }
 static int stats_open(struct inode *i, struct file *f) { return single_open(f, stats_show, NULL); }
@@ -525,8 +628,17 @@ static int __init pg_init(void)
 		spin_lock_init(&global->lock);
 	}
 
+	snap_size = PAGE_ALIGN(sizeof(struct pg_snapshot));
+	snap = vmalloc_user(snap_size);
+	stage = kvzalloc(sizeof(*stage), GFP_KERNEL);
+	if (!snap || !stage) {
+		ret = -ENOMEM;
+		goto fail;
+	}
+
 	pg_dir = proc_mkdir("progeny", NULL);
 	if (!pg_dir ||
+	    !proc_create("snapshot", 0444, pg_dir, &snap_ops) ||
 	    !proc_create("top", 0444, pg_dir, &procs_ops) ||
 	    !proc_create("threads", 0444, pg_dir, &threads_ops) ||
 	    !proc_create("stats", 0444, pg_dir, &stats_ops) ||
@@ -542,11 +654,17 @@ static int __init pg_init(void)
 		pr_err("progeny: register_kretprobe failed: %d\n", ret);
 		goto fail;
 	}
-	pr_info("progeny: loaded, mode %d (%s), %u cpus, %zu bytes of tables\n", mode,
-		mode ? "per-CPU tables" : "global table", num_possible_cpus(), table_bytes());
+	INIT_DELAYED_WORK(&snap_dw, snap_work);
+	snap_publish();
+	if (snap_ms > 0)
+		schedule_delayed_work(&snap_dw, msecs_to_jiffies(snap_ms));
+	pr_info("progeny: loaded, mode %d (%s), %u cpus, %zu bytes of tables, snapshot every %d ms\n",
+		mode, mode ? "per-CPU tables" : "global table", num_possible_cpus(), table_bytes(), snap_ms);
 	return 0;
 fail:
 	proc_remove(pg_dir);
+	vfree(snap);
+	kvfree(stage);
 	kfree(global);
 	free_percpu(pcpu);
 	return ret;
@@ -555,8 +673,11 @@ fail:
 static void __exit pg_exit(void)
 {
 	unregister_kretprobe(&pg_probe);	/* waits for running handlers */
+	cancel_delayed_work_sync(&snap_dw);
 	proc_remove(pg_dir);
 	pr_info("progeny: unloaded, missed %d\n", pg_probe.nmissed);
+	vfree(snap);
+	kvfree(stage);
 	kfree(global);
 	free_percpu(pcpu);
 }
