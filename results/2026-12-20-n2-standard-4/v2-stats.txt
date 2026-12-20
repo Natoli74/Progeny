@@ -1,0 +1,50 @@
+## rep 1 v2g
+missed 0
+handler_calls 441051
+handler_ns_avg 369
+table_bytes 9248
+## rep 1 v2p
+missed 0
+handler_calls 441053
+handler_ns_avg 147
+table_bytes 36992
+## rep 2 v2g
+missed 0
+handler_calls 441051
+handler_ns_avg 375
+table_bytes 9248
+## rep 2 v2p
+missed 0
+handler_calls 441055
+handler_ns_avg 150
+table_bytes 36992
+## rep 3 v2g
+missed 0
+handler_calls 441051
+handler_ns_avg 374
+table_bytes 9248
+## rep 3 v2p
+missed 0
+handler_calls 441061
+handler_ns_avg 153
+table_bytes 36992
+## rep 4 v2g
+missed 0
+handler_calls 441051
+handler_ns_avg 378
+table_bytes 9248
+## rep 4 v2p
+missed 0
+handler_calls 441053
+handler_ns_avg 150
+table_bytes 36992
+## rep 5 v2g
+missed 0
+handler_calls 441051
+handler_ns_avg 371
+table_bytes 9248
+## rep 5 v2p
+missed 0
+handler_calls 441055
+handler_ns_avg 146
+table_bytes 36992

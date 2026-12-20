@@ -1,0 +1,6 @@
+path,reads,p50_ns,p99_ns,bytes_per_read
+mmap,20000,843,1091,24720
+procfs,20000,54237,75960,text
+speedup_p50,64.3x  seqlock_retries,0
+missed 0
+handler_ns_avg 129

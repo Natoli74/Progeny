@@ -106,7 +106,69 @@ affects them equally.
 | `run_scale.sh` | memory, accuracy and missed events with 1K to 100K distinct processes |
 | `progeny-top --bench` | cost of one statistics read: mmap snapshot vs procfs text |
 
-Results: _to be added._
+### Results
+
+Final session on n2-standard-8 (8 vCPUs). Raw data and the environment of
+every run are in [`results/`](results/).
+
+**Probe cost per event** (time in progeny's return handler, median of 5 runs):
+
+| Machine | v2, global table and lock | v2, per-CPU tables |
+|---|---|---|
+| 4 vCPU | 374 ns | 150 ns |
+| 8 vCPU | 539 ns | **140 ns** |
+| 8 vCPU, repeat run | 441 ns | 111 ns |
+
+With one global lock the cost rises with CPU count; with per-CPU tables it
+stays flat, about 4x lower at 8 vCPUs.
+
+**End-to-end overhead on thread creation** (p50 latency change vs no module):
+
+| Workers | v1 | v2 global | v2 per-CPU |
+|---|---|---|---|
+| 1 | +6.1% | +7.1% | +6.0% |
+| 2 | +6.9% | +7.3% | +4.3% |
+| 4 | +5.7% | +9.8% | **+4.3%** |
+| 8 | +6.1% | +9.3% | **+5.0%** |
+
+Thread creation takes about 8 to 15 µs, so a few hundred nanoseconds of
+probe cost is visible. Process creation (fork, about 47 to 98 µs) shows no
+overhead beyond run-to-run noise (about 2.5%) for any version. v2 per-CPU
+tracks far more than v1 (creation type, per-thread attribution, latency
+histograms) and matches or beats v1 once CPUs compete. With 1 or 2 workers
+there is no contention to remove, and v2's extra work costs about 2% more
+throughput than v1.
+
+**Correctness at volume:** 0 missed events across 14.2 million creations in
+the final four-way run.
+
+**Statistics read path** (20,000 reads while the system was creating
+threads):
+
+| Path | p50 | p99 |
+|---|---|---|
+| mmap snapshot, seqlock copy | 843 ns | 1.09 µs |
+| `/proc` text, read and parse | 54.2 µs | 76.0 µs |
+
+64x faster at p50, with 0 seqlock retries.
+
+**Scale and accuracy** (distinct processes with Zipf-skewed creation
+counts and exact ground truth, 3 seeds each):
+
+| Distinct processes | Events | Top-10 recall | Guarantee violations | Missed | v1 table | v2 per-CPU tables | Exact table |
+|---|---|---|---|---|---|---|---|
+| 1,000 | 201K | 1.00 | 0 | 0 | 3.5 KB | 72 KB | 55 KB |
+| 10,000 | 210K | 1.00 | 0 | 0 | 3.5 KB | 72 KB | 547 KB |
+| 100,000 | 368K | 1.00 | 0 | 0 | 3.5 KB | 72 KB | 5.5 MB |
+
+Memory stays fixed as the number of processes grows. Top-10 precision was
+0.8 to 0.9: one or two of the largest table rows belonged to processes
+ranked just below the true top 10, whose counts sit near the N/64 error
+bound, as the algorithm allows.
+
+**Tests:** v1 T0 to T9 and the v2 suite (46 checks across both modes,
+including unloading the module while a reader still holds the snapshot
+mapping) pass on GCP.
 
 ## Limitations
 

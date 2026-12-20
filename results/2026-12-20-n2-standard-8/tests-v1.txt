@@ -1,0 +1,56 @@
+== T0 environment ==
+7.0.0-1021-gcp
+CONFIG_KPROBES=y
+CONFIG_KRETPROBES=y
+ffffffff8298dd50 T kernel_clone
+== T1 build ==
+make -C /lib/modules/7.0.0-1021-gcp/build M=~/Progeny/kmod/v1 modules
+warning: the compiler differs from the one used to build the kernel
+  The kernel was built by: x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+  You are using:           gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+warning: pahole version differs from the one used to build the kernel
+  CC [M]  forkwatch.o
+  CC [M]  forkwatch.mod.o
+  CC [M]  .module-common.o
+  LD [M]  forkwatch.ko
+description:    Per-process fork/clone accounting via kretprobe on kernel_clone
+vermagic:       7.0.0-1021-gcp SMP preempt mod_unload modversions 
+parm:           threshold:warn once when one process creates this many children (0 = off) (uint)
+== T2 load ==
+forkwatch              20480  0
+-rw-r--r-- 1 root root 0 Dec 20 07:50 /proc/forkwatch
+[   79.292997] forkwatch: loaded, probing kernel_clone, threshold 150
+== T3 controlled test, 3 runs, expect count=100 err=0 each ==
+run 1: tgid 2091 count=100 err=0 fail=0
+run 2: tgid 2195 count=100 err=0 fail=0
+run 3: tgid 2299 count=100 err=0 fail=0
+== T4 threshold alert, expect one warning at 150 ==
+[   79.680068] forkwatch: tgid 2403 (bash) made at least 150 clone calls
+== T5 concurrency, 4 parallel x 500, expect count=500 each ==
+tgid 2608 count=500 err=0 fail=0
+tgid 2611 count=500 err=0 fail=0
+tgid 2612 count=500 err=0 fail=0
+tgid 2613 count=500 err=0 fail=0
+total_ok 2021 total_fail 0 evicted 0 missed 0 threshold 150
+== T6 failed forks under RLIMIT_NPROC=5, expect fail>0 ==
+pid 4628 python saw ok 4 fail 16
+module: count=20 err=0 fail=16
+== T7 Space-Saving: heavy parent (500) vs 100 light parents, table has 64 slots ==
+heavy tgid 4640 count=500 err=0 fail=0, expect count-err <= 500 <= count
+total_ok 707 total_fail 0 evicted 40 missed 0 threshold 150
+66
+== T8 bad input, expect errors ==
+test.sh: line 59: echo: write error: Invalid argument
+exit 1
+test.sh: line 60: echo: write error: Invalid argument
+exit 1
+test.sh: line 61: printf: write error: Invalid argument
+exit 1
+sh: 1: cannot create /proc/forkwatch: Permission denied
+exit 2
+total_ok 711 total_fail 0 evicted 41 missed 0 threshold 0
+== T9 unload and reload ==
+[   83.675474] forkwatch: unloaded, total_ok 712 total_fail 0 missed 0
+ls: cannot access '/proc/forkwatch': No such file or directory
+total_ok 1 total_fail 0 evicted 0 missed 0 threshold 1000
+0

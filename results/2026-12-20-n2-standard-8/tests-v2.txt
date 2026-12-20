@@ -1,0 +1,77 @@
+== T0 environment
+7.0.0-1021-gcp
+PASS T0 CONFIG_KRETPROBES=y (1)
+PASS T0 kernel_clone is probe-able (1)
+================ mode 1
+PASS T1 mode 1: all six /proc/progeny files exist (6)
+-- T2 exact count and type: one shell makes 100 children
+PASS T2 COUNT (100)
+PASS T2 ERR (0)
+FAIL T2 FORK column (got 0, want 100)
+-- T3 clone-type split
+PASS T3 vfork_ok >= 500 (504) (1)
+PASS T3 thread_ok >= 500 (500) (1)
+-- T4 per-thread attribution (worker i creates i threads)
+PASS T4 worker threads with exact THREAD counts (4)
+-- T5 failed forks are counted as failures
+PASS T5 FAIL matches what Python saw (16)
+-- T6 concurrency: 8 shells x 500 children at once
+PASS T6 shells with exactly 500 (8)
+PASS T6 missed (0)
+-- T7 Space-Saving under eviction, merged guarantee (K=2000)
+PASS T7 0 guarantee violations, 0 heavy hitters missing (3553 evictions)
+-- T8 mmap snapshot
+PASS ro magic ok, seq 102, 28672 bytes
+PASS T8 read-only map
+PASS rw mapping: ro fd -> Permission denied, rw fd -> Operation not permitted
+PASS T8 rw refused
+PASS oversize mapping refused with EINVAL
+PASS T8 oversize refused
+PASS T8 progeny-top --json
+-- T9 bad input and permissions
+PASS T9 bogus rejected
+PASS T9 long input rejected
+PASS T9 non-root reset denied
+-- T10 reset clears the tables
+PASS T10 table nearly empty after reset (3 rows) (1)
+-- T11 unload while a reader still has the snapshot mapped
+PASS T11 rmmod with a live mapping
+PASS T11 PASS after rmmod: magic still valid
+PASS T11 /proc/progeny removed
+================ mode 0
+PASS T1 mode 0: all six /proc/progeny files exist (6)
+-- T2 exact count and type: one shell makes 100 children
+PASS T2 COUNT (100)
+PASS T2 ERR (0)
+FAIL T2 FORK column (got 0, want 100)
+-- T3 clone-type split
+PASS T3 vfork_ok >= 500 (504) (1)
+PASS T3 thread_ok >= 500 (500) (1)
+-- T4 per-thread attribution (worker i creates i threads)
+PASS T4 worker threads with exact THREAD counts (4)
+-- T5 failed forks are counted as failures
+PASS T5 FAIL matches what Python saw (16)
+-- T6 concurrency: 8 shells x 500 children at once
+PASS T6 shells with exactly 500 (8)
+PASS T6 missed (0)
+-- T7 Space-Saving under eviction, merged guarantee (K=2000)
+PASS T7 0 guarantee violations, 0 heavy hitters missing (1938 evictions)
+-- T8 mmap snapshot
+PASS ro magic ok, seq 104, 28672 bytes
+PASS T8 read-only map
+PASS rw mapping: ro fd -> Permission denied, rw fd -> Operation not permitted
+PASS T8 rw refused
+PASS oversize mapping refused with EINVAL
+PASS T8 oversize refused
+PASS T8 progeny-top --json
+-- T9 bad input and permissions
+PASS T9 bogus rejected
+PASS T9 long input rejected
+PASS T9 non-root reset denied
+-- T10 reset clears the tables
+PASS T10 table nearly empty after reset (3 rows) (1)
+-- T11 unload while a reader still has the snapshot mapped
+PASS T11 rmmod with a live mapping
+PASS T11 PASS after rmmod: magic still valid
+PASS T11 /proc/progeny removed
+================ 44 passed, 2 failed

@@ -1,0 +1,5 @@
+      K   events    ev/s  evicted missed recall  prec viol heavy miss table KB  exact KB
+   1000   201004   15430     5953      0   1.00  0.90    0          0     72.2      54.7
+  10000   209786   16615    23934      0   1.00  0.90    0          0     72.2     546.9
+ 100000   367605   18960   113486      0   1.00  0.80    0          0     72.2    5468.8
+recall/prec = worst seed; viol and heavy miss = summed over seeds; missed = worst seed
