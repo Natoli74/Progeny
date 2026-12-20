@@ -1,0 +1,23 @@
+# kernel build output
+*.o
+*.ko
+*.mod
+*.mod.c
+*.mod.o
+*.cmd
+.*.cmd
+.module-common.o
+Module.symvers
+modules.order
+.tmp_versions/
+# C++ build output
+build/
+# raw benchmark dumps stay local; curated CSVs go in results/
+*.raw
+# secrets and account-specific files
+.env
+*.pem
+*.key
+id_*
+credentials*.json
+gcloud-*.json
