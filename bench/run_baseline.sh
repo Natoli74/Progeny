@@ -9,7 +9,13 @@ REPS=${REPS:-5}
 ITERS=${ITERS:-20000}
 MODES=${MODES:-"fork vfork thread"}
 NCPU=$(nproc)
-WORKERS=${WORKERS:-$(for w in 1 2 4 8 16; do [ "$w" -le "$NCPU" ] && echo -n "$w "; done)}
+CONDS=${CONDS:-"none v1"}
+if [ -z "${WORKERS:-}" ]; then
+  WORKERS=""
+  for w in 1 2 4 8 16; do
+    if [ "$w" -le "$NCPU" ]; then WORKERS="$WORKERS $w"; fi
+  done
+fi
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/results/$(date -u +%Y%m%dT%H%MZ)-$(hostname)-${NCPU}cpu-baseline"
@@ -17,8 +23,10 @@ mkdir -p "$OUT"
 
 echo "== build =="
 g++ -O2 -std=c++20 -pthread -Wall -Wextra "$ROOT/bench/progeny_bench.cpp" -o "$ROOT/bench/progeny-bench"
-make -s -C "$ROOT/kmod" >/dev/null
-rmmod forkwatch 2>/dev/null || true
+if [[ " $CONDS " == *" v1 "* ]]; then
+  make -s -C "$ROOT/kmod" >/dev/null
+  rmmod forkwatch 2>/dev/null || true
+fi
 
 {
   echo "date_utc: $(date -u +%FT%TZ)"
@@ -27,14 +35,14 @@ rmmod forkwatch 2>/dev/null || true
   echo "cpu: $(lscpu | sed -n 's/^Model name: *//p')"
   echo "nproc: $NCPU"
   echo "machine_type: $(curl -s -H Metadata-Flavor:Google http://metadata.google.internal/computeMetadata/v1/instance/machine-type 2>/dev/null | awk -F/ '{print $NF}')"
-  echo "reps: $REPS  iters_per_worker: $ITERS  modes: $MODES  workers: $WORKERS"
+  echo "reps: $REPS  iters_per_worker: $ITERS  modes: $MODES  workers:$WORKERS  conds: $CONDS"
 } | tee "$OUT/env.txt"
 
 CSV="$OUT/baseline.csv"
 echo "rep,label,mode,workers,iters,ops_per_sec,mean_ns,p50_ns,p90_ns,p99_ns,p999_ns,max_ns" > "$CSV"
 
 for rep in $(seq "$REPS"); do
-  for cond in none v1; do
+  for cond in $CONDS; do
     if [ "$cond" = v1 ]; then insmod "$ROOT/kmod/forkwatch.ko" threshold=0; fi
     for mode in $MODES; do
       for w in $WORKERS; do
