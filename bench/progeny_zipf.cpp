@@ -42,14 +42,16 @@ struct Options {
     int k = 1000;              // distinct forker processes
     long events = 200000;      // target clone calls across all forkers
     double s = 1.1;            // Zipf exponent
-    std::string proc = "/proc/forkwatch";
+    std::string proc = "/proc/forkwatch";   // table to read
+    std::string ctl;                         // where "reset" goes (default: proc)
+    std::string module = "forkwatch";        // for /sys/module/<name>/coresize
     bool reset = true;
     bool header = false;
     unsigned seed = 42;
 };
 
 [[noreturn]] void usage(const char* p) {
-    std::fprintf(stderr, "usage: %s [--k N] [--events N] [--s X] [--proc PATH]\n"
+    std::fprintf(stderr, "usage: %s [--k N] [--events N] [--s X] [--proc PATH] [--ctl PATH] [--module NAME]\n"
                          "          [--no-reset] [--seed N] [--header]\n", p);
     std::exit(2);
 }
@@ -63,12 +65,15 @@ Options parse(int argc, char** argv) {
         else if (a == "--events") o.events = std::atol(next());
         else if (a == "--s") o.s = std::atof(next());
         else if (a == "--proc") o.proc = next();
+        else if (a == "--ctl") o.ctl = next();
+        else if (a == "--module") o.module = next();
         else if (a == "--no-reset") o.reset = false;
         else if (a == "--seed") o.seed = unsigned(std::atoi(next()));
         else if (a == "--header") o.header = true;
         else usage(argv[0]);
     }
     if (o.k < 10 || o.events < o.k) usage(argv[0]);
+    if (o.ctl.empty()) o.ctl = o.proc;
     return o;
 }
 
@@ -79,7 +84,7 @@ struct Row { int tgid; uint64_t count, err, fail; };
 // Parse the module table. COMM may contain spaces, so take the TGID from the
 // first field and the three numbers from the last three fields.
 bool read_table(const std::string& path, uint64_t& total, uint64_t& evicted,
-                uint64_t& missed, std::vector<Row>& rows) {
+                uint64_t& missed, uint64_t& table_b, std::vector<Row>& rows) {
     std::ifstream in(path);
     if (!in) return false;
     std::string line;
@@ -92,6 +97,7 @@ bool read_table(const std::string& path, uint64_t& total, uint64_t& evicted,
             else if (key == "total_fail") fail = val;
             else if (key == "evicted") evicted = val;
             else if (key == "missed") missed = val;
+            else if (key == "table_bytes") table_b = val;
         }
         total = ok + fail;
     }
@@ -135,9 +141,10 @@ int main(int argc, char** argv) {
     if (truth == MAP_FAILED) { std::perror("mmap"); return 1; }
 
     if (o.reset) {
-        std::ofstream ctl(o.proc);
+        std::ofstream ctl(o.ctl);
         ctl << "reset\n";
-        if (!ctl) { std::fprintf(stderr, "cannot reset %s (root? module loaded?)\n", o.proc.c_str()); return 1; }
+        ctl.flush();
+        if (!ctl) { std::fprintf(stderr, "cannot reset %s (root? module loaded?)\n", o.ctl.c_str()); return 1; }
     }
 
     const auto t0 = std::chrono::steady_clock::now();
@@ -170,9 +177,9 @@ int main(int argc, char** argv) {
     for (int i = 0; i < o.k; ++i) { real[truth[i].tgid] = truth[i].calls; ours += truth[i].calls; }
     real[getpid()] = driver_calls;
 
-    uint64_t n = 0, evicted = 0, missed = 0;
+    uint64_t n = 0, evicted = 0, missed = 0, table_b = 64 * 56;  // v1: NSLOTS * sizeof(fw_entry)
     std::vector<Row> rows;
-    if (!read_table(o.proc, n, evicted, missed, rows)) {
+    if (!read_table(o.proc, n, evicted, missed, table_b, rows)) {
         std::fprintf(stderr, "cannot read %s\n", o.proc.c_str());
         return 1;
     }
@@ -213,9 +220,9 @@ int main(int argc, char** argv) {
         if (double(c) > bound) { ++heavy; if (it == tracked.end()) ++heavy_missing; }
     }
 
-    const uint64_t coresize = file_u64("/sys/module/forkwatch/coresize");
-    const size_t table_bytes = 64 * 56;          // NSLOTS * sizeof(struct fw_entry) on x86_64
-    const size_t exact_bytes = size_t(o.k + 1) * 56;  // one such entry per distinct process
+    const uint64_t coresize = file_u64(("/sys/module/" + o.module + "/coresize").c_str());
+    const size_t table_bytes = size_t(table_b);
+    const size_t exact_bytes = size_t(o.k + 1) * 56;  // one v1-sized entry per distinct process
 
     if (o.header)
         std::printf("k,zipf_s,events_ours,events_module,secs,events_per_sec,rows,evicted,missed,"

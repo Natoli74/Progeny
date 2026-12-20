@@ -1,4 +1,4 @@
-obj-m := forkwatch.o
+obj-m := progeny.o
 KERNELDIR ?= /lib/modules/$(shell uname -r)/build
 PWD := $(shell pwd)
 
