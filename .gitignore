@@ -21,3 +21,6 @@ build/
 id_*
 credentials*.json
 gcloud-*.json
+
+
+.env*
